@@ -1,0 +1,100 @@
+---
+title: "HalloweenKaggle"
+format: pdf
+editor: visual
+author: Chase Nielsen
+---
+
+```{r}
+library(tidyverse)
+library(vroom)
+library(tidymodels)
+```
+
+```{r}
+test <- vroom("/Users/chasenielsen/Documents/Stat348/KaggleHalloween/test.csv")
+train <- vroom("/Users/chasenielsen/Documents/Stat348/KaggleHalloween/train.csv")
+
+head(test)
+```
+
+```{r}
+# ====================
+# Preprocessing
+# ====================
+train <- train %>%
+  mutate(type = factor(type),
+         color = factor(color))
+
+train <- train %>%
+  mutate(
+    hair_soul = hair_length * has_soul,
+    bone_flesh = bone_length * rotting_flesh,
+    bone_hair = bone_length * hair_length,
+    bone_soul = bone_length * has_soul,
+    flesh_hair = rotting_flesh * hair_length,
+    flesh_soul = rotting_flesh * has_soul
+  )
+
+test <- test %>%
+  mutate(
+    color = factor(color),
+    hair_soul = hair_length * has_soul,
+    bone_flesh = bone_length * rotting_flesh,
+    bone_hair = bone_length * hair_length,
+    bone_soul = bone_length * has_soul,
+    flesh_hair = rotting_flesh * hair_length,
+    flesh_soul = rotting_flesh * has_soul
+  )
+
+# ====================
+# Modeling
+# ====================
+set.seed(348)
+folds <- vfold_cv(train, v = 10, repeats = 20, strata = type)
+
+glm_spec <- multinom_reg(
+  penalty = tune(),  # lambda
+  mixture = tune()   # alpha
+) %>%
+  set_engine("glmnet")
+
+glm_rec <- recipe(type ~ bone_length + rotting_flesh + hair_length + has_soul +
+                    hair_soul + bone_flesh + bone_hair + bone_soul + flesh_hair + flesh_soul,
+                  data = train) %>%
+  step_normalize(all_numeric_predictors())
+
+glm_wf <- workflow() %>%
+  add_model(glm_spec) %>%
+  add_recipe(glm_rec)
+
+glm_grid <- grid_regular(
+  penalty(range = c(1e-4, 1)),
+  mixture(range = c(0, 1)),
+  levels = 5
+)
+
+glm_tuned <- tune_grid(
+  glm_wf,
+  resamples = folds,
+  grid = glm_grid,
+  control = control_grid(save_pred = TRUE),
+  metrics = metric_set(accuracy, mn_log_loss)
+)
+
+best_glm <- select_best(glm_tuned, metric = "accuracy")
+final_glm <- finalize_workflow(glm_wf, best_glm)
+
+# ====================
+# Fit final model & predict
+# ====================
+final_fit <- final_glm %>% fit(train)
+
+preds <- predict(final_fit, test) %>%
+  bind_cols(test %>% select(id)) %>%
+  rename(Type = .pred_class) %>%
+  arrange(id)
+
+write_csv(preds, "glmnet.csv")
+message("Saved: glmnet.csv")
+```
